@@ -1,0 +1,760 @@
+<!DOCTYPE html>
+<html lang="hu" data-bs-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <title>HolaVonat (based on Vonatinfo Map Lite)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+
+  <!-- SEO -->
+  <meta name="description" content="Valós idejű vonatkövetés Magyarországon. Nézd meg, hol járnak most a vonatok, késések, útvonalak, állomások egy helyen." />
+  <link rel="canonical" href="https://holavonat.ewa.agency/" />
+  <meta name="robots" content="index, follow, max-image-preview:large" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://holavonat.ewa.agency/" />
+  <meta property="og:title" content="Hol a vonat? – Valós idejű vonatkövetés" />
+  <meta property="og:description" content="Valós idejű vonatkövetési térkép. Késések, útvonalak, állomások — minden egy helyen." />
+  <meta property="og:image" content="https://holavonat.ewa.agency/android-chrome-512x512.png" />
+  <meta property="og:locale" content="hu_HU" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Hol a vonat? – Valós idejű vonatkövetés" />
+  <meta name="twitter:description" content="Élő vonatkövetési térkép Magyarországon." />
+  <meta name="twitter:image" content="https://holavonat.ewa.agency/android-chrome-512x512.png" />
+  <script type="application/ld+json">
+  {
+    "@context":"https://schema.org",
+    "@type":"WebSite",
+    "name":"Hol a vonat?",
+    "url":"https://holavonat.ewa.agency/",
+    "potentialAction":{
+      "@type":"SearchAction",
+      "target":"https://holavonat.ewa.agency/?q={search_term_string}",
+      "query-input":"required name=search_term_string"
+    },
+    "inLanguage":"hu"
+  }
+  </script>
+
+  <!-- CSS -->
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css" rel="stylesheet">
+  <link href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" rel="stylesheet"/>
+  <link rel="stylesheet" href="https://unpkg.com/esri-leaflet@3/dist/esri-leaflet.css" />
+
+  <style>
+    html, body { height: 100%; }
+    body { overflow: hidden; padding-top: 56px; }
+    #map { position: absolute; top: 56px; left: 0; right: 0; bottom: 0; }
+
+    :root { --zoom-w: 46px; } /* Leaflet zoom UI szélesség, hogy a kereső ne takarja */
+
+    /* SEARCH OVERLAY (navbar alatt, BAL oldalon; eltolva a +/– gomboktól) */
+    #searchOverlay{
+      position:absolute;
+      top: calc(56px + 10px);
+      left: calc(12px + var(--zoom-w));
+      z-index:1200;
+      width: min(500px, calc(100vw - 24px - var(--zoom-w)));
+    }
+    #searchBox{ position:relative; }
+    #searchInput{
+      width:100%;
+      padding:10px 12px;
+      border-radius:8px;
+      border:1px solid #bbb;
+      outline:none;
+      box-shadow:0 2px 10px rgba(0,0,0,.08);
+      background:rgba(255,255,255,0.98);
+    }
+    [data-bs-theme="dark"] #searchInput{
+      background: rgba(0,0,0,0.6);
+      color: #fff;
+      border-color: #444;
+    }
+    #searchResults{
+      position:absolute;
+      top: calc(100% + .25rem);
+      left:0;
+      right:auto;
+      background:rgba(255,255,255,0.98);
+      border:1px solid #ddd;
+      border-radius:.5rem;
+      max-height:280px;
+      overflow:auto;
+      display:none;
+      box-shadow:0 8px 20px rgba(0,0,0,.15);
+      min-width:100%;
+    }
+    [data-bs-theme="dark"] #searchResults{
+      background: rgba(0,0,0,0.75);
+      color: #eee;
+      border-color:#333;
+    }
+    .result-item{ padding:.5rem .75rem; cursor:pointer; display:flex; gap:.5rem; align-items:center; }
+    .result-item:hover{ background:#f2f6ff; }
+    [data-bs-theme="dark"] .result-item:hover{ background:#1d2633; }
+    .result-mode{ width:1.25rem; text-align:center; }
+    .result-title{ font-weight:600; }
+    .result-sub{ color:#667; font-size:.85rem; }
+    [data-bs-theme="dark"] .result-sub{ color:#9aa3ad; }
+
+    .overlay-stack { position: absolute; top: 72px; right: 12px; z-index: 1005; display: grid; gap: .5rem; }
+    .overlay-card { backdrop-filter: blur(2px); box-shadow: 0 0.25rem 0.75rem rgba(0,0,0,.15); }
+    .legend-card i.bullet { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: .5rem; vertical-align: -1px; opacity: .9; }
+
+    /* késés panel – felül marad */
+    .overlay-bottom { position: absolute; bottom: 25px; right: 5px; z-index: 1200; display: flex; flex-direction: column; align-items: flex-end; gap: .5rem; }
+    .delays-card .list { max-height: 220px; overflow: auto; }
+    .delays-card a.delay-link { display: block; text-decoration: none; padding: .15rem 0; color: inherit; }
+    .delays-card a.delay-link:hover { text-decoration: underline; }
+
+    /* üveg navbar */
+    .glass {
+      background-color: rgba(255, 255, 255, 0.2) !important;
+      backdrop-filter: blur(10px) saturate(180%);
+      -webkit-backdrop-filter: blur(10px) saturate(180%);
+      border-bottom: 1px solid rgba(0, 0, 0, 0.1);
+    }
+    [data-bs-theme="dark"] .glass {
+      background-color: rgba(0, 0, 0, 0.25) !important;
+      border-bottom: 1px solid rgba(255,255,255,0.15);
+    }
+
+    /* marker ikon */
+    .marker-container { position: relative; width: 26px; height: 26px; }
+    .triangle-wrapper { position: absolute; top: 0; left: 0; width: 26px; height: 26px; transform-origin: center center; z-index: 0; }
+    .triangle { position: absolute; top: -8px; left: 3px; width: 0; height: 0; border-left: 10px solid transparent; border-right: 10px solid transparent; border-bottom: 20px solid #111; }
+    .circle { position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; background: var(--color); border: 2px solid #111; transform-origin: center center; border-radius: 50%; z-index: 1; }
+
+    /* Loading overlay */
+    #loadingOverlay {
+      position: absolute; inset: 56px 0 0 0;
+      display: none; align-items: center; justify-content: center; z-index: 1300;
+      background: rgba(0,0,0,.15);
+    }
+
+    /* Stale warning sáv a JS-hez */
+    #staleWarning{
+      display:none;
+      position:absolute;
+      top:56px; left:0; right:0;
+      background:rgba(255,0,0,.85);
+      color:#fff; text-align:center;
+      padding:10px; z-index:1250;
+      font-size:14px;
+    }
+
+    /* ---- Popup menetrend fix ---- */
+    .leaflet-popup-content .popup-table-container {
+      max-height: 300px;
+      overflow-y: auto;
+      margin-top: 6px;
+      max-width: 60vw;
+    }
+    .leaflet-popup-content table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      font-size: 12px;
+      background: #fff;
+    }
+    .leaflet-popup-content th,
+    .leaflet-popup-content td {
+      border: 1px solid #ccc;
+      padding: 4px 6px;
+      text-align: center;
+      vertical-align: middle;
+      word-break: break-word;
+    }
+    .leaflet-popup-content th {
+      position: sticky;
+      top: 0;
+      background: #f8f9fa;
+      z-index: 1;
+      font-weight: 700;
+    }
+    .leaflet-popup-content tr.passed { background: #c8e6c9; }
+    .leaflet-popup-content .delayed   { color: #d00; }
+
+    @media (max-width: 600px) {
+      .leaflet-popup-content { max-width: 92vw !important; }
+      .leaflet-popup-content .popup-table-container {
+        max-height: 40vh;
+        max-width: 96vw;
+      }
+      .leaflet-popup-content table { font-size: 13px; }
+    }
+  </style>
+
+  <!-- JS libs -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/esri-leaflet@3/dist/esri-leaflet.js"></script>
+</head>
+<body>
+
+<nav class="navbar navbar-expand-lg bg-body border-bottom glass fixed-top">
+  <div class="container-fluid">
+    <a class="navbar-brand d-flex align-items-center gap-2" href=".">
+      <i class="fa-solid fa-train-subway"></i>
+      <span>Hol a Vonat <small class="text-secondary">(based on Vonatinfo Map Lite)</small></span>
+    </a>
+    <div class="d-flex align-items-center gap-2 ms-auto">
+      <div class="btn-group" role="group" aria-label="View controls">
+        <button id="btnFit" class="btn btn-outline-primary btn-sm" title="Zoom az összes vonatra">
+          <i class="fa-solid fa-expand"></i>
+        </button>
+        <button id="btnRefresh" class="btn btn-primary btn-sm" title="Azonnali frissítés">
+          <i class="fa-solid fa-rotate-right"></i>
+        </button>
+      </div>
+      <div class="vr mx-2"></div>
+      <div class="form-check form-switch m-0" title="Sötét mód">
+        <input class="form-check-input" type="checkbox" role="switch" id="themeSwitch">
+        <label class="form-check-label ms-1" for="themeSwitch"><i class="fa-solid fa-moon"></i></label>
+      </div>
+      <span class="badge text-bg-light ms-3 d-none d-sm-inline" id="timestampBadge">Frissítve: —</span>
+    </div>
+  </div>
+</nav>
+
+<!-- SEARCH OVERLAY (navbar alatt, BAL oldalon) -->
+<div id="searchOverlay">
+  <div class="d-flex align-items-center" id="searchBox">
+    <input id="searchInput" type="search" class="form-control form-control-sm"
+           placeholder="Keresés: UIC / járatszám / úticél / rövid kód… (Enter fókuszál)">
+    <div id="searchResults"></div>
+  </div>
+</div>
+
+<!-- A JS ezt is használja (rejtve indul) -->
+<div id="staleWarning"></div>
+
+<div id="map"></div>
+
+<!-- Loading overlay -->
+<div id="loadingOverlay">
+  <div class="card p-3 shadow-sm">
+    <div class="d-flex align-items-center gap-3">
+      <div class="spinner-border" role="status" aria-hidden="true"></div>
+      <div>
+        <div class="fw-semibold">Adatok töltése…</div>
+        <div class="text-secondary small">kérlek várj egy pillanatot</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Right overlays TOP -->
+<div class="overlay-stack">
+  <div class="card overlay-card p-2 py-2 pe-3">
+    <div class="d-flex align-items-center gap-2">
+      <i class="fa-regular fa-clock text-secondary"></i>
+      <div class="small">
+        <div class="text-secondary">Utolsó frissítés</div>
+        <div id="timestamp" class="fw-semibold">—</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card overlay-card p-2">
+    <div class="small">
+      <span class="text-secondary">Jelenlegi vonatok:</span>
+      <span id="trainCount" class="badge text-bg-primary ms-1">0</span>
+    </div>
+  </div>
+
+  <div class="card overlay-card p-2 legend-card">
+    <div class="fw-semibold mb-1"><i class="fa-solid fa-circle-info me-1"></i>Színek</div>
+    <div class="small"><i class="bullet" style="background: lime"></i>0–4 perc késés</div>
+    <div class="small"><i class="bullet" style="background: yellow"></i>5–14 perc késés</div>
+    <div class="small"><i class="bullet" style="background: orange"></i>15–59 perc késés</div>
+    <div class="small"><i class="bullet" style="background: red"></i>60+ perc késés</div>
+  </div>
+</div>
+
+<!-- Right overlay BOTTOM – késés panel -->
+<div class="overlay-bottom">
+  <div class="card overlay-card p-2 delays-card">
+    <div class="fw-semibold mb-1">
+      <i class="fa-solid fa-clock-rotate-left me-1"></i>Késések
+    </div>
+    <div class="mb-2 small">
+      <span class="badge text-bg-warning">15–59 perc: <span id="count15">0</span></span>
+      <span class="badge text-bg-danger ms-1">60+ perc: <span id="count60">0</span></span>
+    </div>
+    <div id="delayList" class="small list"></div>
+  </div>
+</div>
+
+<!-- Toast container -->
+<div class="position-fixed top-0 end-0 p-3" style="z-index:2000">
+  <div id="staleToast" class="toast align-items-center text-bg-warning border-0" role="alert" aria-live="assertive" aria-atomic="true">
+    <div class="d-flex">
+      <div class="toast-body">
+        <i class="fa-solid fa-triangle-exclamation me-2"></i>
+        Régi adat! Az utolsó frissítés óta 10 percnél több telt el.
+      </div>
+      <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast" aria-label="Bezárás"></button>
+    </div>
+  </div>
+</div>
+
+<!-- Bootstrap JS -->
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+
+<script>
+  // ==== Állítsd a saját feedre ====
+  const FEED_URL = 'https://holavonat.ewa.agency/data.json';
+  // =================================
+
+  // --- Theme (light/dark) + map rétegek ---
+  const themeSwitch = document.getElementById('themeSwitch');
+  function applyTheme(dark) {
+    document.documentElement.setAttribute('data-bs-theme', dark ? 'dark' : 'light');
+    if (dark) {
+      if (map.hasLayer(osm)) map.removeLayer(osm);
+      darkGroup.addTo(map);
+    } else {
+      if (map.hasLayer(darkGroup)) map.removeLayer(darkGroup);
+      osm.addTo(map);
+    }
+  }
+  const savedTheme = localStorage.getItem('mapTheme') || 'light';
+  const startDark = savedTheme === 'dark';
+  // --- Térkép ---
+  const map = L.map('map', { attributionControl:true, zoomControl: true }).setView([47.3, 19.1], 8);
+
+  // Base layers
+  const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    detectRetina: true,
+    attribution: '&copy; OpenStreetMap | <a href="https://www.openrailwaymap.org/" target="_blank" rel="noopener">OpenRailwayMap</a>'
+  });
+  const esriDark    = L.esri.basemapLayer('DarkGray',       { detectRetina: true });
+  const esriDarkLbl = L.esri.basemapLayer('DarkGrayLabels', { pane: 'overlayPane' });
+  const darkGroup   = L.layerGroup([esriDark, esriDarkLbl]);
+
+  // Railway overlay (mindkettő fölött mehet)
+  const orm = L.tileLayer('https://{s}.tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png', { maxZoom: 18 });
+
+  // Start réteg
+  (startDark ? darkGroup : osm).addTo(map);
+  // orm.addTo(map);
+  applyTheme(startDark);
+  themeSwitch.checked = startDark;
+  themeSwitch.addEventListener('change', () => {
+    const dark = themeSwitch.checked;
+    localStorage.setItem('mapTheme', dark ? 'dark' : 'light');
+    applyTheme(dark);
+  });
+
+  // --- UI refs ---
+  const tsBadge      = document.getElementById('timestampBadge');
+  const tsOverlay    = document.getElementById('timestamp'); // jobb felső kártya
+  const staleWarning = document.getElementById('staleWarning');
+  const searchInput  = document.getElementById('searchInput');
+  const searchResults= document.getElementById('searchResults');
+  const searchBox    = document.getElementById('searchBox');
+  const delayListEl  = document.getElementById('delayList');
+  const count15El    = document.getElementById('count15');
+  const count60El    = document.getElementById('count60');
+  const trainCountEl = document.getElementById('trainCount');
+
+  // --- Állapot ---
+  const markersById = new Map();  // id -> { marker, polyline }
+  const vehiclesById = new Map(); // id -> vehicle
+  let _mapFitted = false;
+  let abortCtrl = null;
+  let etagCache = null;
+  let lastModifiedCache = null;
+  let lastPayload = null;
+
+  function delayColor(min) {
+    if (min >= 60) return '#ff0000';
+    if (min >= 21) return '#ff9900';
+    if (min >= 15) return '#ffe600';
+    if (min >= 5)  return '#bfff00';
+    return '#00e400';
+  }
+
+  function createMarkerIcon(color, heading) {
+    const container = document.createElement("div");
+    container.className = "marker-container";
+    const tw = document.createElement("div"); tw.className = "triangle-wrapper"; tw.style.transform = `rotate(${heading || 0}deg)`;
+    const tri = document.createElement("div"); tri.className = "triangle";
+    const circ = document.createElement("div"); circ.className = "circle"; circ.style.setProperty('--color', color);
+    tw.appendChild(tri); container.appendChild(tw); container.appendChild(circ);
+    return L.divIcon({ html: container, className:'', iconSize:[30,30], iconAnchor:[15,15], popupAnchor:[0,-14], tooltipAnchor:[0,-16] });
+  }
+
+  function formatTime(sec) {
+    if (sec == null) return '-';
+    const h = String(Math.floor(sec/3600)%24).padStart(2,'0');
+    const m = String(Math.floor((sec%3600)/60)).padStart(2,'0');
+    return `${h}:${m}`;
+  }
+
+  function formatUIC(vehicleId) {
+    const raw = (vehicleId || '').split(':')[1] || vehicleId || '';
+    const m = raw.match(/^(\d{2})(\d{2})(\d{4})(\d{3})(\d)$/);
+    return m ? `${m[1]} ${m[2]} ${m[3]} ${m[4]}-${m[5]}` : raw;
+  }
+
+  function getCurrentDelay(stops, nowSec) {
+    if (!Array.isArray(stops) || !stops.length) return 0;
+    for (const st of stops) {
+      const arr = st?.realtimeArrival ?? null;
+      if (arr != null && arr > nowSec) {
+        return st?.arrivalDelay ?? st?.departureDelay ?? 0;
+      }
+    }
+    const last = stops[stops.length - 1];
+    return (last?.arrivalDelay ?? last?.departureDelay ?? 0);
+  }
+
+  function getVehicleKey(v) {
+    return v?.vehicleId || `${v?.trip?.tripShortName || 'noNum'}_${v?.trip?.tripHeadsign || 'noHead'}`;
+  }
+
+  function buildPopupHtml(v, speedKmh, delayMin, uic) {
+    const num   = v?.trip?.tripShortName || '';
+    const head  = v?.trip?.tripHeadsign || '—';
+    const title = [num, head].filter(Boolean).join(' ');
+    const delayTxt = delayMin >= 1 ? `${delayMin} perc késés` : 'nincs késés';
+
+    let services = '';
+    if (Array.isArray(v?.trip?.infoServices) && v.trip.infoServices.length) {
+      const mp = new Map();
+      v.trip.infoServices.forEach(s => {
+        let name = s?.name || ''; let ico = 'ℹ️';
+        switch (name) {
+          case "HungaryPass accepted": name="Ország Bérlet"; ico="🇭🇺"; break;
+          case "BudapestPass accepted.": name="Budapest Bérlet"; ico="🚇"; break;
+          case "premium class": name="Prémium"; ico="✨"; break;
+          case "Second Class": name="2. osztály"; ico="2️⃣"; break;
+          case "First class in the train": name="1. osztály"; ico="1️⃣"; break;
+          case "Seat Reservation compulsory": name="Helyjegy kötelező"; ico="💺"; break;
+          case "Restaurant car": name="Étkezőkocsi"; ico="🍽️"; break;
+          case "Air conditioned vehicle": name="Klíma"; ico="❄️"; break;
+          case "Bicycle transport is not possible": name="Kerékpár: nem"; ico="🚳"; break;
+          default: break;
+        }
+        mp.set(name, ico);
+      });
+      services = '<br><b>Szolgáltatások:</b><br>';
+      for (const [k, vico] of mp) services += `<span>${vico} ${k}</span><br>`;
+    }
+
+    let table = '<div class="popup-table-container"><table><tr><th>Állomás</th><th>Érk.</th><th>Ind.</th><th>Vágány</th></tr>';
+    const now = new Date(); const nowSec = now.getHours()*3600 + now.getMinutes()*60 + now.getSeconds();
+    (v?.trip?.stoptimes || []).forEach(st => {
+      const arr  = formatTime(st?.scheduledArrival);
+      const rta  = formatTime(st?.realtimeArrival);
+      const dep  = formatTime(st?.scheduledDeparture);
+      const rtd  = formatTime(st?.realtimeDeparture);
+      const track = st?.stop?.platformCode ?? '-';
+      const arrDelay = (st?.arrivalDelay || 0) / 60;
+      const depDelay = (st?.departureDelay || 0) / 60;
+      const delayedClass = (arrDelay>0 || depDelay>0) ? 'delayed' : '';
+      const isPassed = (st?.realtimeDeparture || 0) < nowSec;
+      table += `<tr class="${isPassed?'passed':''}">
+        <td>${st?.stop?.name || '—'}</td>
+        <td>${arr}<br><span class="${delayedClass}">${rta}</span></td>
+        <td>${dep}<br><span class="${delayedClass}">${rtd}</span></td>
+        <td>${track}</td>
+      </tr>`;
+    });
+    table += '</table></div>';
+
+    return `
+      <div class="small">
+        <div class="fw-semibold mb-1" style="font-weight:700">${title || '—'}</div>
+        <div>UIC: <strong>${uic || '—'}</strong></div>
+        <div>Sebesség: <strong>${speedKmh} km/h</strong></div>
+        <div>Késés: <strong class="${delayMin>0?'delayed':''}">${delayTxt}</strong></div>
+        <div>Utolsó frissítés: <strong>${new Date((v?.lastUpdated||0)*1000).toLocaleString('hu-HU', { timeZone: 'Europe/Budapest' })}</strong></div>
+        ${services}
+        <br><b>Állomások:</b><br>
+        ${table}
+      </div>
+    `;
+  }
+
+  function ensureMarker(v) {
+    const key = getVehicleKey(v);
+    const lat = v?.lat, lon = v?.lon;
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+
+    const now = new Date(); const nowSec = now.getHours()*3600 + now.getMinutes()*60 + now.getSeconds();
+    const delayMin = Math.round(getCurrentDelay((v?.trip?.stoptimes)||[], nowSec) / 60);
+    const color = delayColor(delayMin);
+    const heading = v?.heading || 0;
+    const speedKmh = Math.round((v?.speed || 0) * 3.6);
+    const uic = formatUIC(v?.vehicleId || '');
+    const title = [(v?.trip?.tripShortName||''), (v?.trip?.tripHeadsign||'—')].filter(Boolean).join(' ');
+
+    let entry = markersById.get(key);
+    if (!entry) {
+      const marker = L.marker([lat, lon], { icon: createMarkerIcon(color, heading) });
+      let polyline = null;
+      marker.on('mouseout', () => {
+        if (polyline && !marker.isPopupOpen()) { polyline.remove(); polyline = null; }
+      });
+      marker.addTo(map);
+      markersById.set(key, { marker, polyline:null });
+      entry = markersById.get(key);
+    }
+
+    entry.marker.setLatLng([lat, lon]);
+    entry.marker.setIcon(createMarkerIcon(color, heading));
+    entry.marker.bindTooltip(`${title} (${uic}) (${speedKmh} km/h) – ${delayMin>=1?delayMin+' perc késés':'nincs késés'}`, { direction:'top' });
+    entry.marker.bindPopup(buildPopupHtml(v, speedKmh, delayMin, uic));
+
+    vehiclesById.set(key, v);
+    return { marker: entry.marker, key, delayMin, title, num: v?.trip?.tripShortName || '' };
+  }
+
+  function focusTrain(id) {
+    const entry = markersById.get(id);
+    if (!entry) return;
+    map.setView(entry.marker.getLatLng(), 12, { animate:true });
+    setTimeout(() => entry.marker.openPopup(), 250);
+  }
+
+  // --- Késéslista render ---
+  function renderDelayList(list15, list60) {
+    list15.sort((a,b) => b.delay - a.delay);
+    list60.sort((a,b) => b.delay - a.delay);
+    delayListEl.innerHTML = '';
+
+    const section = (title, items, badgeClass) => {
+      if (!items.length) return;
+      const h = document.createElement('div');
+      h.className = 'fw-semibold mt-1 mb-1';
+      h.textContent = title;
+      delayListEl.appendChild(h);
+
+      items.forEach(it => {
+        const a = document.createElement('a');
+        a.href = '#';
+        a.className = 'delay-link';
+        a.dataset.id = it.id;
+        a.innerHTML =
+          `<span class="badge ${badgeClass} me-2">${it.delay} perc</span>` +
+          `<span class="fw-semibold">${it.title}</span>` +
+          (it.sub ? ` <span class="text-secondary">· ${it.sub}</span>` : '');
+        a.addEventListener('click', (e) => {
+          e.preventDefault();
+          focusTrain(it.id);
+        });
+        delayListEl.appendChild(a);
+      });
+    };
+
+    section('60+ perc',  list60, 'text-bg-danger');
+    section('15–59 perc', list15, 'text-bg-warning');
+
+    count15El.textContent = String(list15.length);
+    count60El.textContent = String(list60.length);
+  }
+
+  function updateTimestamp(tsMillis) {
+    const ts = new Date(tsMillis);
+    const label = ts.toLocaleTimeString('hu-HU', { timeZone:'Europe/Budapest' });
+    if (tsBadge)   tsBadge.textContent   = `Frissítve: ${label}`;
+    if (tsOverlay) tsOverlay.textContent = label;
+
+    const stale = (Date.now() - ts.getTime()) > 10*60*1000; // toast üzenethez 10 perc
+    const toastEl = document.getElementById('staleToast');
+    if (toastEl) {
+      const toast = bootstrap.Toast.getOrCreateInstance(toastEl, { delay: 6000 });
+      if (stale) toast.show(); else toast.hide();
+    }
+
+    // külön figyelmeztető sáv (2 percnél régebbi)
+    if (staleWarning) {
+      const warn = (Date.now() - ts.getTime()) > 2*60*1000;
+      staleWarning.style.display = warn ? 'block' : 'none';
+      if (warn) staleWarning.textContent = `Figyelem! Az adatok utolsó frissítése ${label}-kor volt! Az információk elavultak lehetnek.`;
+    }
+  }
+
+  async function fetchMetrics() {
+    if (abortCtrl) abortCtrl.abort();
+    abortCtrl = new AbortController();
+
+    const headers = {};
+    if (etagCache) headers['If-None-Match'] = etagCache;
+    if (lastModifiedCache) headers['If-Modified-Since'] = lastModifiedCache;
+
+    const res = await fetch(`${FEED_URL}?_=${Date.now()}`, {
+      method:'GET',
+      headers,
+      cache:'default',
+      signal: abortCtrl.signal
+    });
+
+    if (res.status === 304 && lastPayload) {
+      return { payload:lastPayload, changed:false, response:res };
+    }
+    if (!res.ok) throw new Error('HTTP '+res.status);
+
+    const et = res.headers.get('ETag');
+    const lm = res.headers.get('Last-Modified');
+    if (et) etagCache = et;
+    if (lm) lastModifiedCache = lm;
+
+    const data = await res.json();
+    lastPayload = data;
+    return { payload:data, changed:true, response:res };
+  }
+
+  async function loadData() {
+    try {
+      const { payload } = await fetchMetrics();
+      const metrics = payload;
+      const vehicles = metrics?.vehiclePositions || [];
+      trainCountEl.textContent = String(vehicles.length);
+
+      const validKeys = new Set();
+      const list15 = [];
+      const list60 = [];
+
+      const tsMillis = metrics.timestamp ? new Date(metrics.timestamp).getTime() :
+                        ((metrics.lastUpdated || 0) * 1000);
+      updateTimestamp(tsMillis || Date.now());
+
+      vehicles.forEach(v => {
+        const ensured = ensureMarker(v);
+        if (ensured) {
+          validKeys.add(ensured.key);
+          const head = v?.trip?.tripHeadsign || '—';
+          const num  = v?.trip?.tripShortName || '';
+          if (ensured.delayMin >= 60) list60.push({ id: ensured.key, delay: ensured.delayMin, title: head, sub: num ? `#${num}` : '' });
+          else if (ensured.delayMin >= 15) list15.push({ id: ensured.key, delay: ensured.delayMin, title: head, sub: num ? `#${num}` : '' });
+        }
+      });
+
+      renderDelayList(list15, list60);
+
+      // töröljük a nem létező markereket
+      for (const key of Array.from(markersById.keys())) {
+        if (!validKeys.has(key)) {
+          const { marker, polyline } = markersById.get(key);
+          try { if (polyline) polyline.remove(); marker.remove(); } catch {}
+          markersById.delete(key);
+          vehiclesById.delete(key);
+        }
+      }
+
+      if (!_mapFitted && markersById.size) {
+        const group = L.featureGroup(Array.from(markersById.values()).map(e => e.marker));
+        map.fitBounds(group.getBounds(), { padding:[40,40] });
+        _mapFitted = true;
+      }
+
+      rebuildSearchIndex();
+    } catch (e) {
+      if (e.name !== 'AbortError') console.error('Betöltési hiba:', e);
+    }
+  }
+
+  // --- Kereső ---
+  let searchIndex = [];
+  function vehicleModeEmoji(v) {
+    const mode = v?.trip?.route?.mode;
+    switch (mode) {
+      case 'RAIL': return '🚄';
+      case 'TRAM': return '🚋';
+      case 'SUBURBAN_RAILWAY': return '🚉';
+      case 'TRAMTRAIN': return '🚊';
+      default: return '❓';
+    }
+  }
+  function rebuildSearchIndex() {
+    searchIndex = [];
+    for (const [id, v] of vehiclesById.entries()) {
+      const uic = formatUIC(v?.vehicleId || '');
+      const num = v?.trip?.tripShortName || '';
+      const head= v?.trip?.tripHeadsign || '';
+      const code= v?.trip?.route?.shortName || '';
+      const mode= v?.trip?.route?.mode || '';
+      searchIndex.push({
+        id, uic, num, head, code, mode,
+        title: [num, head].filter(Boolean).join(' '),
+        emoji: vehicleModeEmoji(v)
+      });
+    }
+  }
+  function renderSearchResults(list) {
+    if (!list.length) { searchResults.style.display='none'; searchResults.innerHTML=''; return; }
+    searchResults.innerHTML = list.slice(0, 30).map(it => `
+      <div class="result-item" data-id="${it.id}">
+        <span class="result-mode">${it.emoji}</span>
+        <div>
+          <div class="result-title">${it.title || '(ismeretlen)'}</div>
+          <div class="result-sub">UIC: ${it.uic || '—'} · Kód: ${it.code || '—'} · Mód: ${it.mode || '—'}</div>
+        </div>
+      </div>
+    `).join('');
+    searchResults.style.display='block';
+    [...searchResults.querySelectorAll('.result-item')].forEach(el => {
+      el.addEventListener('click', () => {
+        const id = el.getAttribute('data-id');
+        focusTrain(id);
+        searchResults.style.display='none';
+      });
+    });
+  }
+  function focusTrainFromSearch(q) {
+    const first = searchIndex.find(r =>
+      (r.uic && r.uic.toLowerCase().includes(q)) ||
+      (r.title && r.title.toLowerCase().includes(q)) ||
+      (r.code && r.code.toLowerCase().includes(q)) ||
+      (r.mode && r.mode.toLowerCase().includes(q))
+    );
+    if (first) focusTrain(first.id);
+  }
+  function debounce(fn, ms) { let t=null; return (...args)=>{ clearTimeout(t); t=setTimeout(()=>fn(...args), ms); }; }
+  const onSearch = debounce(() => {
+    const q = (searchInput.value || '').trim().toLowerCase();
+    if (!q) { searchResults.style.display='none'; searchResults.innerHTML=''; return; }
+    const res = searchIndex.filter(r =>
+      (r.uic && r.uic.toLowerCase().includes(q)) ||
+      (r.title && r.title.toLowerCase().includes(q)) ||
+      (r.code && r.code.toLowerCase().includes(q)) ||
+      (r.mode && r.mode.toLowerCase().includes(q))
+    );
+    renderSearchResults(res);
+  }, 160);
+
+  searchInput.addEventListener('input', onSearch);
+  searchInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      const q = (searchInput.value || '').trim().toLowerCase();
+      if (q) focusTrainFromSearch(q);
+      searchResults.style.display='none';
+    } else if (e.key === 'Escape') {
+      searchResults.style.display='none';
+      searchInput.blur();
+    }
+  });
+  document.addEventListener('click', (e) => {
+    if (!searchBox.contains(e.target)) searchResults.style.display='none';
+  });
+
+  // --- vezérlők ---
+  document.getElementById('btnRefresh').addEventListener('click', loadData);
+  document.getElementById('btnFit').addEventListener('click', () => {
+    const markers = Array.from(markersById.values()).map(e => e.marker);
+    if (markers.length) {
+      const group = L.featureGroup(markers);
+      map.fitBounds(group.getBounds(), { padding:[40,40] });
+    }
+  });
+
+  // --- Start + frissítés ---
+  loadData();
+  setInterval(loadData, 15000);
+</script>
+</body>
+</html>
